@@ -1,8 +1,10 @@
 import { assistantModels, buildAssistantRequest, ChatRequest, readAssistantReply, recentTurns } from "@/lib/assistant";
 import { callGemini } from "@/lib/gemini";
+import { askPinecone, pineconeConfig } from "@/lib/pinecone";
 
 // POST /api/assistant {messages:[{role:"user"|"assistant", text}]} → {reply}
-// The help chat on every page. Uses the same GEMINI_API_KEY as the analyser. Nothing is saved.
+// The help chat on every page. Answers from the GoBid Handbook through a Pinecone Assistant when
+// PINECONE_API_KEY is set, otherwise (or if Pinecone fails) with Gemini. Nothing is saved.
 export const maxDuration = 60;
 
 const KEY_PLACEHOLDER = "paste-your-gemini-key-here";
@@ -33,6 +35,18 @@ export async function POST(req: Request) {
     return Response.json({ error: "You've asked a lot of questions in a short time. Please wait a few minutes, or use the contact form at /contact." }, { status: 429 });
   }
 
+  // First choice: the Pinecone Assistant that answers from the GoBid Handbook.
+  const pinecone = pineconeConfig();
+  if (pinecone) {
+    try {
+      const reply = await askPinecone(parsed.data.messages, pinecone);
+      if (reply) return Response.json({ reply });
+    } catch (e) {
+      console.error("pinecone assistant failed:", (e as Error).message.slice(0, 200));
+    }
+  }
+
+  // Backup: Gemini with the short built-in GoBid description.
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === KEY_PLACEHOLDER) return Response.json({ error: FALLBACK }, { status: 503 });
 

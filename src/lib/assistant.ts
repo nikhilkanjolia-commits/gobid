@@ -49,7 +49,7 @@ PAGES
     and a prioritised action list.
   - A Go / No-Go verdict with the reasons.
 - Tenders (/tenders): new electrical and solar bids collected from GeM every hour. Filters: tabs,
-  category (Switchgear, Lighting, UPS, Solar & Power), keyword, ministry, sort. Click a tender's title or
+  category (Switchgear, Cables & Wires, Lighting, Solar & Power, Electrical General), keyword, ministry, sort. Click a tender's title or
   "Bid documents" to open its details page.
 - Tender details page: "Open on GeM" (the bid document on GeM), "Find on GeM portal" (copies the bid
   number so it can be pasted into GeM search), "Analyse" (opens it in the analyser), and a list of the bid

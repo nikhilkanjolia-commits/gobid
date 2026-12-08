@@ -14,6 +14,7 @@
     "check:secrets": "node scripts/check-client-secrets.mjs"
   },
   "dependencies": {
+    "@pinecone-database/pinecone": "^9.2.0",
     "@supabase/supabase-js": "^2.118.0",
     "exceljs": "^4.4.0",
     "next": "16.4.6",
