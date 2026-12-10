@@ -49,6 +49,36 @@ export async function probeGem(fetchImpl: typeof fetch = fetch) {
   return { status: res.status, csrfFound: /csrf_bd_gem_nk/.test(html) };
 }
 
+// Diagnostic: runs one search a few ways and reports how each went (status, size, time, error).
+export async function probeGemSearch(keyword: string, pageNo: number) {
+  const G = loadGem();
+  const errorOf = (e: unknown) => {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    return `${err.name}: ${err.message}${err.cause ? ` / ${err.cause.code ?? ""} ${err.cause.message ?? ""}` : ""}`;
+  };
+  const p = await fetch(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+  const session = G.readGemSession(await p.text(), p.headers.getSetCookie());
+  const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
+  const variants: Record<string, Record<string, string>> = {
+    normal: s.headers,
+    identity: { ...s.headers, "accept-encoding": "identity" },
+    accept: { ...s.headers, accept: "application/json, text/javascript, */*; q=0.01", origin: G.GEM_BASE },
+  };
+  const out: Record<string, unknown> = {};
+  for (const [name, headers] of Object.entries(variants)) {
+    const t = Date.now();
+    try {
+      const res = await fetch(s.url, { method: "POST", headers, body: s.body, signal: AbortSignal.timeout(20_000) });
+      const text = await res.text();
+      out[name] = { status: res.status, bytes: text.length, ms: Date.now() - t, encoding: res.headers.get("content-encoding"), start: text.slice(0, 80) };
+    } catch (e) {
+      out[name] = { error: errorOf(e), ms: Date.now() - t };
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return { keyword, page: pageNo, ...out };
+}
+
 export async function collectGemBids(opts: CollectOptions) {
   const G = loadGem();
   const f = opts.fetch ?? fetch;

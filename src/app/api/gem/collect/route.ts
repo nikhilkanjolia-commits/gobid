@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { collectGemBids, probeGem, type KeywordPlan, type SaveResult } from "@/lib/gemCollector";
+import { collectGemBids, probeGem, probeGemSearch,type KeywordPlan, type SaveResult } from "@/lib/gemCollector";
 import { callSupabaseFunction } from "@/lib/supabase";
 
 // POST /api/gem/collect: runs one GeM collection and saves it to Supabase. Called every hour
@@ -28,8 +28,14 @@ export async function POST(req: Request) {
   const region = process.env.VERCEL_REGION ?? "local";
 
   try {
-    if (new URL(req.url).searchParams.get("probe") === "1") {
+    const params = new URL(req.url).searchParams;
+    if (params.get("probe") === "1") {
       return Response.json({ region, gem: await probeGem() });
+    }
+    // ?probe=search&keyword=wire&page=1  runs one search a few ways and reports each (saves nothing)
+    if (params.get("probe") === "search") {
+      const page = Math.min(Math.max(Number(params.get("page")) || 1, 1), 5);
+      return Response.json({ region, search: await probeGemSearch((params.get("keyword") ?? "wire").slice(0, 40), page) });
     }
     // Keywords come from the search_keywords table (editable on the Settings page).
     // If that table isn't set up yet (002_categories_filters.sql not run), use the built-in list.
