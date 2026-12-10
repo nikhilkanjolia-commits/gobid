@@ -44,7 +44,7 @@ export type CollectOptions = {
 // Opens GeM's public page only, to check GeM answers from this server.
 export async function probeGem(fetchImpl: typeof fetch = fetch) {
   const G = loadGem();
-  const res = await fetchImpl(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+  const res = await fetchImpl(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
   const html = await res.text();
   return { status: res.status, csrfFound: /csrf_bd_gem_nk/.test(html) };
 }
@@ -56,7 +56,7 @@ export async function probeGemSearch(keyword: string, pageNo: number) {
     const err = e as Error & { cause?: { code?: string; message?: string } };
     return `${err.name}: ${err.message}${err.cause ? ` / ${err.cause.code ?? ""} ${err.cause.message ?? ""}` : ""}`;
   };
-  const p = await fetch(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+  const p = await fetch(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
   const session = G.readGemSession(await p.text(), p.headers.getSetCookie());
   const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
   const variants: Record<string, Record<string, string>> = {
@@ -89,7 +89,7 @@ export async function collectGemBids(opts: CollectOptions) {
   let page: Response | null = null;
   for (let attempt = 0; !page; attempt++) {
     try {
-      page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+      page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
     } catch (e) {
       if (attempt >= 2) throw e;
       if (gap > 0) await new Promise((r) => setTimeout(r, gap * 2));

@@ -116,6 +116,7 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     });
     expect(calls).toHaveLength(1 + G.GEM_KEYWORDS.length * 2);
     expect(calls.slice(1).every((c) => c.method === "POST" && c.cookie === "csrf_gem_cookie=abc; ci_session=xyz")).toBe(true);
+    expect(G.buildGemSearches({ csrf: "t", cookie: "c" }, ["MCB"], 1)[0].headers.connection).toBe("close");
     expect(saves).toHaveLength(1);
     expect(saves[0].requests).toBe(calls.length);
     expect(saves[0].rows).toHaveLength(10);
