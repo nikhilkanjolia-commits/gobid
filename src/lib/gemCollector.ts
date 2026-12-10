@@ -62,16 +62,46 @@ export async function collectGemBids(opts: CollectOptions) {
     ? opts.plan.flatMap((k) => G.buildGemSearches(session, [k.keyword], k.pages))
     : G.buildGemSearches(session);
 
+  const wait = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
   const lists: unknown[][] = [];
+  const skipped: string[] = [];
+  let requests = 1;
   for (const [i, s] of searches.entries()) {
-    if (i > 0 && gap > 0) await new Promise((r) => setTimeout(r, gap));
-    const res = await f(s.url, { method: "POST", headers: s.headers, body: s.body, signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) throw new Error(`GeM search '${s.keyword}' page ${s.page} answered ${res.status}`);
-    lists.push(G.parseGemSearch(await res.json(), s.keyword));
+    if (i > 0) await wait(gap);
+    // A dropped connection or a GeM server error is retried twice, then that one search is
+    // skipped so the rest still get saved. A 4xx means GeM is refusing us: stop at once.
+    let lastError = "";
+    let rows: unknown[] | null = null;
+    for (let attempt = 0; attempt < 3 && rows === null; attempt++) {
+      if (attempt > 0) await wait(gap * 2);
+      requests++;
+      let res: Response;
+      try {
+        res = await f(s.url, { method: "POST", headers: s.headers, body: s.body, signal: AbortSignal.timeout(20_000) });
+      } catch (e) {
+        const err = e as Error & { cause?: { code?: string } };
+        lastError = err.cause?.code ?? err.message;
+        continue;
+      }
+      if (res.status >= 400 && res.status < 500) throw new Error(`GeM search '${s.keyword}' page ${s.page} answered ${res.status}`);
+      if (!res.ok) {
+        lastError = `answered ${res.status}`;
+        continue;
+      }
+      try {
+        rows = G.parseGemSearch(await res.json(), s.keyword);
+      } catch (e) {
+        lastError = (e as Error).message;
+      }
+    }
+    if (rows) lists.push(rows);
+    else skipped.push(`${s.keyword} p${s.page} (${lastError})`);
+  }
+  if (skipped.length > searches.length / 2) {
+    throw new Error(`${skipped.length} of ${searches.length} GeM searches failed, e.g. ${skipped[0]}`);
   }
 
   const rows = G.toTenderRows(G.mergeGemBids(lists), new Date().toISOString());
-  const requests = searches.length + 1;
   const saved = await opts.save(rows, requests);
-  return { ...saved, requests, seconds: Math.round((Date.now() - started) / 1000) };
+  return { ...saved, requests, skipped, seconds: Math.round((Date.now() - started) / 1000) };
 }

@@ -1,0 +1,23 @@
+# Calls the site's GeM collector every hour. This replaces the n8n schedule, which stopped
+# on 5 Nov 2026. Needs the repository secret GEM_COLLECT_SECRET (same value as in Vercel).
+# Run it by hand from the Actions tab with "Run workflow".
+name: Collect GeM tenders
+
+on:
+  schedule:
+    - cron: "31 * * * *" # every hour at :31 (UTC)
+  workflow_dispatch:
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Call /api/gem/collect
+        env:
+          SECRET: ${{ secrets.GEM_COLLECT_SECRET }}
+        run: |
+          code=$(curl -s -o reply.json -w "%{http_code}" --max-time 300 -X POST \
+            -H "x-gobid-secret: $SECRET" https://gobid-lake.vercel.app/api/gem/collect)
+          cat reply.json; echo
+          test "$code" = "200"

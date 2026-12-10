@@ -147,6 +147,37 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     ).rejects.toThrow("answered 403");
     expect(saved).toBe(false);
   });
+
+  it("retries a dropped connection, skips a search that keeps failing, and saves the rest", async () => {
+    let n = 0;
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/all-bids")) return new Response(PAGE_HTML);
+      n++;
+      if (n === 2) throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+      if (String(init?.body).includes("solar")) return new Response("oops", { status: 502 });
+      return Response.json(mccbReply);
+    }) as typeof fetch;
+    let saves = 0;
+    const result = await collectGemBids({
+      fetch: f,
+      gapMs: 0,
+      plan: [{ keyword: "battery", pages: 2 }, { keyword: "solar", pages: 1 }, { keyword: "mcb", pages: 1 }],
+      save: async (rows) => (saves++, { received: rows.length, new: 0, updated: 0 }),
+    });
+    expect(saves).toBe(1);
+    expect(result.skipped).toEqual(["solar p1 (answered 502)"]);
+    expect(result.requests).toBe(1 + 4 + 1 + 2); // page + 4 searches + 1 retry + 2 solar retries
+  });
+
+  it("gives up if most searches fail", async () => {
+    const f = (async (url: string) => {
+      if (url.endsWith("/all-bids")) return new Response(PAGE_HTML);
+      throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+    }) as typeof fetch;
+    await expect(
+      collectGemBids({ fetch: f, gapMs: 0, plan: [{ keyword: "mcb", pages: 1 }], save: async () => ({ received: 0, new: 0, updated: 0 }) }),
+    ).rejects.toThrow("1 of 1 GeM searches failed");
+  });
 });
 
 describe("GeM collector workflow (n8n)", () => {
