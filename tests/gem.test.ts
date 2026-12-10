@@ -116,7 +116,6 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     });
     expect(calls).toHaveLength(1 + G.GEM_KEYWORDS.length * 2);
     expect(calls.slice(1).every((c) => c.method === "POST" && c.cookie === "csrf_gem_cookie=abc; ci_session=xyz")).toBe(true);
-    expect(G.buildGemSearches({ csrf: "t", cookie: "c" }, ["MCB"], 1)[0].headers.connection).toBe("close");
     expect(saves).toHaveLength(1);
     expect(saves[0].requests).toBe(calls.length);
     expect(saves[0].rows).toHaveLength(10);
@@ -167,7 +166,7 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     });
     expect(saves).toBe(1);
     expect(result.skipped).toEqual(["solar p1 (answered 502)"]);
-    expect(result.requests).toBe(1 + 4 + 1 + 2); // page + 4 searches + 1 retry + 2 solar retries
+    expect(result.requests).toBe(1 + 4 + 1 + 1); // page + 4 searches + 1 retry + 1 solar retry
   });
 
   it("retries the All Bids page if the connection drops", async () => {
@@ -197,6 +196,21 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     await expect(
       collectGemBids({ fetch: f, gapMs: 0, plan: [{ keyword: "mcb", pages: 1 }], save: async () => ({ received: 0, new: 0, updated: 0 }) }),
     ).rejects.toThrow("1 of 1 GeM searches failed");
+  });
+
+  it("stops early when GeM refuses 4 searches in a row, instead of trying them all", async () => {
+    let searches = 0;
+    const f = (async (url: string) => {
+      if (url.endsWith("/all-bids")) return new Response(PAGE_HTML);
+      searches++;
+      throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+    }) as typeof fetch;
+    let saved = false;
+    await expect(
+      collectGemBids({ fetch: f, gapMs: 0, save: async () => ((saved = true), { received: 0, new: 0, updated: 0 }) }),
+    ).rejects.toThrow("GeM refused 4 searches in a row");
+    expect(searches).toBe(8); // 4 searches × 2 tries, not all 36
+    expect(saved).toBe(false);
   });
 });
 

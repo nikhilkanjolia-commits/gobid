@@ -44,7 +44,7 @@ export type CollectOptions = {
 // Opens GeM's public page only, to check GeM answers from this server.
 export async function probeGem(fetchImpl: typeof fetch = fetch) {
   const G = loadGem();
-  const res = await fetchImpl(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
+  const res = await fetchImpl(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
   const html = await res.text();
   return { status: res.status, csrfFound: /csrf_bd_gem_nk/.test(html) };
 }
@@ -70,7 +70,7 @@ export async function probeGemSearch(keyword: string, pageNo: number) {
     }
   };
   const pause = () => new Promise((r) => setTimeout(r, 2000));
-  const pageHeaders = { "user-agent": G.GEM_USER_AGENT, connection: "close" };
+  const pageHeaders = { "user-agent": G.GEM_USER_AGENT };
   let session = null;
   for (let i = 1; i <= 3 && !session; i++) {
     const got = await step(`page ${i}`, () => fetch(`${G.GEM_BASE}/all-bids`, { headers: pageHeaders, signal: AbortSignal.timeout(20_000) }));
@@ -79,20 +79,15 @@ export async function probeGemSearch(keyword: string, pageNo: number) {
   }
   if (session) {
     const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
-    const { connection: _c, ...keepAlive } = s.headers;
-    void _c;
-    const tries: [string, Record<string, string>][] = [
-      ["search without connection header", keepAlive],
-      ["search with connection: close", s.headers],
-      ["search without connection header again", keepAlive],
-    ];
-    for (const [label, headers] of tries) {
+    for (let i = 1; i <= 2; i++) {
       await pause();
-      await step(label, () => fetch(s.url, { method: "POST", headers, body: s.body, signal: AbortSignal.timeout(20_000) }));
+      await step(`search ${i}`, () => fetch(s.url, { method: "POST", headers: s.headers, body: s.body, signal: AbortSignal.timeout(20_000) }));
     }
   }
   return { keyword, page: pageNo, steps };
 }
+
+const STOP_AFTER_FAILURES_IN_A_ROW = 4;
 
 export async function collectGemBids(opts: CollectOptions) {
   const G = loadGem();
@@ -104,7 +99,7 @@ export async function collectGemBids(opts: CollectOptions) {
   let page: Response | null = null;
   for (let attempt = 0; !page; attempt++) {
     try {
-      page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
+      page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
     } catch (e) {
       if (attempt >= 2) throw e;
       if (gap > 0) await new Promise((r) => setTimeout(r, gap * 2));
@@ -120,14 +115,15 @@ export async function collectGemBids(opts: CollectOptions) {
   const lists: unknown[][] = [];
   const skipped: string[] = [];
   let requests = 1;
+  let inARow = 0;
   for (const [i, s] of searches.entries()) {
     if (i > 0) await wait(gap);
-    // A dropped connection or a GeM server error is retried twice, then that one search is
+    // A dropped connection or a GeM server error is retried once, then that one search is
     // skipped so the rest still get saved. A 4xx means GeM is refusing us: stop at once.
     let lastError = "";
     let rows: unknown[] | null = null;
-    for (let attempt = 0; attempt < 3 && rows === null; attempt++) {
-      if (attempt > 0) await wait(gap * 2);
+    for (let attempt = 0; attempt < 2 && rows === null; attempt++) {
+      if (attempt > 0) await wait(gap * 3);
       requests++;
       let res: Response;
       try {
@@ -148,8 +144,17 @@ export async function collectGemBids(opts: CollectOptions) {
         lastError = (e as Error).message;
       }
     }
-    if (rows) lists.push(rows);
-    else skipped.push(`${s.keyword} p${s.page} (${lastError})`);
+    if (rows) {
+      lists.push(rows);
+      inARow = 0;
+    } else {
+      skipped.push(`${s.keyword} p${s.page} (${lastError})`);
+      // GeM's firewall sometimes refuses every search for a while (often after many runs).
+      // Stop instead of hammering it, which only makes the block last longer.
+      if (++inARow >= STOP_AFTER_FAILURES_IN_A_ROW) {
+        throw new Error(`GeM refused ${inARow} searches in a row (${lastError}); stopped early, will try next run`);
+      }
+    }
   }
   if (skipped.length > searches.length / 2) {
     throw new Error(`${skipped.length} of ${searches.length} GeM searches failed, e.g. ${skipped[0]}`);

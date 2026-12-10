@@ -42,9 +42,6 @@ function buildGemSearches(session, keywords, pages) {
           "user-agent": GEM_USER_AGENT,
           "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
           "x-requested-with": "XMLHttpRequest",
-          // GeM closes the connection after every answer; ask for a fresh one each time so
-          // a reused, already-closed connection never fails the request ("other side closed").
-          connection: "close",
           referer: GEM_BASE + "/all-bids",
           cookie: session.cookie,
         },
