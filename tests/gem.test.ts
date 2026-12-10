@@ -169,6 +169,25 @@ describe("collectGemBids (what /api/gem/collect runs)", () => {
     expect(result.requests).toBe(1 + 4 + 1 + 2); // page + 4 searches + 1 retry + 2 solar retries
   });
 
+  it("retries the All Bids page if the connection drops", async () => {
+    let pageTries = 0;
+    const f = (async (url: string) => {
+      if (url.endsWith("/all-bids")) {
+        if (++pageTries < 3) throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+        return new Response(PAGE_HTML);
+      }
+      return Response.json(mccbReply);
+    }) as typeof fetch;
+    const result = await collectGemBids({
+      fetch: f,
+      gapMs: 0,
+      plan: [{ keyword: "mcb", pages: 1 }],
+      save: async (rows) => ({ received: rows.length, new: 0, updated: 0 }),
+    });
+    expect(pageTries).toBe(3);
+    expect(result.received).toBe(10);
+  });
+
   it("gives up if most searches fail", async () => {
     const f = (async (url: string) => {
       if (url.endsWith("/all-bids")) return new Response(PAGE_HTML);

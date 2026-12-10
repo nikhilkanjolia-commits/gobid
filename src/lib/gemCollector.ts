@@ -55,7 +55,16 @@ export async function collectGemBids(opts: CollectOptions) {
   const gap = opts.gapMs ?? G.GEM_REQUEST_GAP_MS;
   const started = Date.now();
 
-  const page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+  // The All Bids page gives the session. A dropped connection here is retried twice too.
+  let page: Response | null = null;
+  for (let attempt = 0; !page; attempt++) {
+    try {
+      page = await f(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT }, signal: AbortSignal.timeout(20_000) });
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      if (gap > 0) await new Promise((r) => setTimeout(r, gap * 2));
+    }
+  }
   if (!page.ok) throw new Error(`GeM All Bids page answered ${page.status}`);
   const session = G.readGemSession(await page.text(), page.headers.getSetCookie());
   const searches = opts.plan?.length
