@@ -79,9 +79,16 @@ export async function probeGemSearch(keyword: string, pageNo: number) {
   }
   if (session) {
     const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
-    for (let i = 1; i <= 3; i++) {
+    const { connection: _c, ...keepAlive } = s.headers;
+    void _c;
+    const tries: [string, Record<string, string>][] = [
+      ["search without connection header", keepAlive],
+      ["search with connection: close", s.headers],
+      ["search without connection header again", keepAlive],
+    ];
+    for (const [label, headers] of tries) {
       await pause();
-      await step(`search ${i}`, () => fetch(s.url, { method: "POST", headers: s.headers, body: s.body, signal: AbortSignal.timeout(20_000) }));
+      await step(label, () => fetch(s.url, { method: "POST", headers, body: s.body, signal: AbortSignal.timeout(20_000) }));
     }
   }
   return { keyword, page: pageNo, steps };
