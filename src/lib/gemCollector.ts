@@ -53,30 +53,38 @@ export async function probeGem(fetchImpl: typeof fetch = fetch) {
 export async function probeGemSearch(keyword: string, pageNo: number) {
   const G = loadGem();
   const errorOf = (e: unknown) => {
-    const err = e as Error & { cause?: { code?: string; message?: string } };
-    return `${err.name}: ${err.message}${err.cause ? ` / ${err.cause.code ?? ""} ${err.cause.message ?? ""}` : ""}`;
+    const err = e as Error & { cause?: { code?: string; message?: string; socket?: unknown } };
+    return { error: `${err.message}${err.cause ? ` / ${err.cause.code ?? ""} ${err.cause.message ?? ""}` : ""}`, socket: err.cause?.socket };
   };
-  const p = await fetch(`${G.GEM_BASE}/all-bids`, { headers: { "user-agent": G.GEM_USER_AGENT, connection: "close" }, signal: AbortSignal.timeout(20_000) });
-  const session = G.readGemSession(await p.text(), p.headers.getSetCookie());
-  const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
-  const variants: Record<string, Record<string, string>> = {
-    normal: s.headers,
-    identity: { ...s.headers, "accept-encoding": "identity" },
-    accept: { ...s.headers, accept: "application/json, text/javascript, */*; q=0.01", origin: G.GEM_BASE },
-  };
-  const out: Record<string, unknown> = {};
-  for (const [name, headers] of Object.entries(variants)) {
+  const steps: unknown[] = [];
+  const step = async (label: string, run: () => Promise<Response>) => {
     const t = Date.now();
     try {
-      const res = await fetch(s.url, { method: "POST", headers, body: s.body, signal: AbortSignal.timeout(20_000) });
+      const res = await run();
       const text = await res.text();
-      out[name] = { status: res.status, bytes: text.length, ms: Date.now() - t, encoding: res.headers.get("content-encoding"), start: text.slice(0, 80) };
+      steps.push({ label, status: res.status, bytes: text.length, ms: Date.now() - t, start: text.slice(0, 60) });
+      return { res, text };
     } catch (e) {
-      out[name] = { error: errorOf(e), ms: Date.now() - t };
+      steps.push({ label, ms: Date.now() - t, ...errorOf(e) });
+      return null;
     }
-    await new Promise((r) => setTimeout(r, 1500));
+  };
+  const pause = () => new Promise((r) => setTimeout(r, 2000));
+  const pageHeaders = { "user-agent": G.GEM_USER_AGENT, connection: "close" };
+  let session = null;
+  for (let i = 1; i <= 3 && !session; i++) {
+    const got = await step(`page ${i}`, () => fetch(`${G.GEM_BASE}/all-bids`, { headers: pageHeaders, signal: AbortSignal.timeout(20_000) }));
+    if (got?.res.ok) session = G.readGemSession(got.text, got.res.headers.getSetCookie());
+    else await pause();
   }
-  return { keyword, page: pageNo, ...out };
+  if (session) {
+    const [s] = G.buildGemSearches(session, [keyword], pageNo).slice(pageNo - 1);
+    for (let i = 1; i <= 3; i++) {
+      await pause();
+      await step(`search ${i}`, () => fetch(s.url, { method: "POST", headers: s.headers, body: s.body, signal: AbortSignal.timeout(20_000) }));
+    }
+  }
+  return { keyword, page: pageNo, steps };
 }
 
 export async function collectGemBids(opts: CollectOptions) {
