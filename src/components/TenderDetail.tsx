@@ -5,15 +5,16 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { closingBadge, istDate } from "@/components/TenderCard";
 import { Icon, btn, card, type IconName } from "@/components/ui";
-import type { GemFile, GemFileKind } from "@/lib/gemFiles";
+import { gemPageUrl, type GemFile, type GemFileKind } from "@/lib/gemFiles";
 import type { Tender } from "@/lib/tenderQuery";
 
-type FilesReply = { bid: string; documentUrl: string | null; pageCount: number | null; files: GemFile[]; note?: string; checkedAt?: string };
+type FilesReply = { bid: string; documentUrl: string | null; pageCount: number | null; files: GemFile[]; original: { documentUrl: string; pageCount: number | null } | null; note?: string; checkedAt?: string };
 
 const KIND_ICON: Record<GemFileKind, IconName> = {
   spec: "file",
   boq_items: "sheet",
   atc: "list",
+  sla: "list",
   catalogue: "layers",
   attachment: "file",
   om: "info",
@@ -80,7 +81,7 @@ export function TenderDetail() {
 
   const badge = tender ? closingBadge(tender.ends_at) : null;
   const docUrl = tender?.document_url ?? files?.documentUrl ?? null;
-  const allUrls = [...(docUrl ? [docUrl] : []), ...(files?.files.map((f) => f.url) ?? [])];
+  const allUrls = [...(docUrl ? [docUrl] : []), ...(files?.original ? [files.original.documentUrl] : []), ...(files?.files.map((f) => f.url) ?? [])];
   const analyze = `/analyze?${new URLSearchParams({ bid, ...(docUrl ? { doc: docUrl } : {}) })}`;
 
   return (
@@ -123,7 +124,7 @@ export function TenderDetail() {
         )}
         <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-5">
           {docUrl && (
-            <a href={docUrl} target="_blank" rel="noopener" className={btn.primary}>
+            <a href={gemPageUrl(docUrl)!} target="_blank" rel="noopener" className={btn.primary}>
               <Icon name="external" /> Open on GeM
             </a>
           )}
@@ -135,8 +136,8 @@ export function TenderDetail() {
           </Link>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          {docUrl && <><b>Open on GeM</b> opens this tender&apos;s own bid document (PDF). </>}
-          <b>Find on GeM portal</b> copies the bid number and opens GeM&apos;s full list, where you paste it into the search box: GeM has no separate web page for each tender.
+          {docUrl && <><b>Open on GeM</b> opens this tender&apos;s own page on the official GeM site; its PDF is under Bid documents below. </>}
+          <b>Find on GeM portal</b> copies the bid number and opens GeM&apos;s full list, where you can paste it into the search box.
         </p>
         {copied && (
           <p role="status" className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-2.5 text-sm text-blue-900">
@@ -168,10 +169,13 @@ export function TenderDetail() {
 
         <ul className="divide-y divide-slate-100">
           {docUrl && (
-            <FileRow icon="file" label="Bid document (all bid details)" name={`${bid.replaceAll("/", "-")}.pdf`} meta={files?.pageCount ? `${files.pageCount} pages` : "PDF on GeM"} url={docUrl} highlight />
+            <FileRow icon="file" label={tender?.bid_kind === "RA" ? "Reverse auction document" : "Bid document (all bid details)"} name={`${bid.replaceAll("/", "-")}.pdf`} meta={files?.pageCount ? `${files.pageCount} pages` : "PDF on GeM"} url={docUrl} highlight />
+          )}
+          {files?.original && (
+            <FileRow icon="file" label="Original bid document (all bid details)" name={`Original bid ${files.original.documentUrl.split("/").pop()}.pdf`} meta={files.original.pageCount ? `${files.original.pageCount} pages` : "PDF on GeM"} url={files.original.documentUrl} highlight />
           )}
           {files?.files.map((f) => (
-            <FileRow key={f.url} icon={KIND_ICON[f.kind]} label={f.label} name={f.fileName} meta={`Linked on page ${f.pages.slice(0, 3).join(", ")}${f.pages.length > 3 ? "…" : ""}`} url={f.url} />
+            <FileRow key={f.url} isPage={f.kind === "sla"} icon={KIND_ICON[f.kind]} label={f.label} name={f.fileName} meta={`Linked on page ${f.pages.slice(0, 3).join(", ")}${f.pages.length > 3 ? "…" : ""}${f.fromOriginal ? " of the original bid" : ""}`} url={f.url} />
           ))}
         </ul>
 
@@ -186,6 +190,16 @@ export function TenderDetail() {
             {filesError} You can still open the bid document on GeM above.
           </p>
         )}
+        {files?.original?.pageCount === null && (
+          <p role="alert" className="px-5 py-4 text-sm text-amber-800 sm:px-6">
+            GeM didn&apos;t let GoBid read the original bid just now, so its specification and ATC files aren&apos;t listed. Open the original bid document above (it links to them), or reload this page in a minute.
+          </p>
+        )}
+        {files && files.files.length > 0 && files.original?.pageCount !== null && !files.files.some((f) => f.kind === "atc") && (
+          <p className="px-5 py-3 text-sm text-slate-600 sm:px-6">
+            This tender has no separate ATC file. Any extra buyer terms are written inside the {files.original ? "original bid" : "bid"} document itself.
+          </p>
+        )}
         {files && files.files.length === 0 && (
           <p className="px-5 py-4 text-sm text-slate-600 sm:px-6">{files.note ?? "This bid document doesn't link to any other files."}</p>
         )}
@@ -197,7 +211,7 @@ export function TenderDetail() {
   );
 }
 
-function FileRow({ icon, label, name, meta, url, highlight }: { icon: IconName; label: string; name: string | null; meta: string; url: string; highlight?: boolean }) {
+function FileRow({ icon, label, name, meta, url, highlight, isPage }: { isPage?: boolean; icon: IconName; label: string; name: string | null; meta: string; url: string; highlight?: boolean }) {
   return (
     <li className={`flex items-center gap-3 px-5 py-3 sm:px-6 ${highlight ? "bg-blue-50/40" : ""}`}>
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600">
@@ -210,8 +224,8 @@ function FileRow({ icon, label, name, meta, url, highlight }: { icon: IconName; 
           {meta}
         </span>
       </span>
-      <a href={url} target="_blank" rel="noopener" className={btn.small} aria-label={`Download ${label}`}>
-        <Icon name="download" className="h-3.5 w-3.5" /> Download
+      <a href={url} target="_blank" rel="noopener" className={btn.small} aria-label={`${isPage ? "Open" : "Download"} ${label}`}>
+        <Icon name={isPage ? "external" : "download"} className="h-3.5 w-3.5" /> {isPage ? "Open" : "Download"}
       </a>
     </li>
   );

@@ -1,38 +1,67 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { gemFilesFrom, isReadableBidDocument, type GemFile } from "@/lib/gemFiles";
+import { gemFilesFrom, isReadableBidDocument, originalBidDocument, withOriginalFiles, type GemFile } from "@/lib/gemFiles";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const USER_AGENT = "GoBid/1.0 (tender research; reads public bid documents on request)";
 
-export type BidFiles = { documentUrl: string; pageCount: number; files: GemFile[]; checkedAt: string };
+// original: for a reverse auction, the bid it came from (pageCount null = couldn't be read).
+export type BidFiles = { documentUrl: string; pageCount: number; files: GemFile[]; original: { documentUrl: string; pageCount: number | null } | null; checkedAt: string };
 export type BidFilesResult = ({ ok: true } & BidFiles) | { ok: false; error: string };
 
-// Reads ONE public GeM bid document (the PDF GeM itself links from "All Bids"; allowed by
-// bidplus robots.txt) and lists the files it links to. The attachments themselves are never
+// Reads a public GeM bid document (the PDF GeM itself links from "All Bids"; allowed by
+// bidplus robots.txt) and lists the files it links to. For a reverse auction it also reads the
+// original bid's document, where the specification and ATC are. The attachments themselves are never
 // downloaded here: the user's browser opens them from GeM. A good answer is cached for an
 // hour per document, so repeated views don't hit GeM again; a failure only for a minute.
 // Failures are returned, not thrown: a thrown error loses its message inside a cache.
 export async function readBidFiles(documentUrl: string): Promise<BidFilesResult> {
   "use cache";
   try {
-    const result = await fetchAndRead(documentUrl);
-    cacheLife("hours");
-    return { ok: true, ...result };
+    const own = await fetchAndRead(documentUrl);
+    const checkedAt = new Date().toISOString();
+    const originalUrl = originalBidDocument(documentUrl, own.links);
+    const files = gemFilesFrom(own.links);
+    if (!originalUrl) {
+      cacheLife("hours");
+      return { ok: true, documentUrl, pageCount: own.pageCount, files, original: null, checkedAt };
+    }
+    try {
+      const orig = await fetchAndRead(originalUrl);
+      cacheLife("hours");
+      return { ok: true, documentUrl, pageCount: own.pageCount, files: withOriginalFiles(files, gemFilesFrom(orig.links)), original: { documentUrl: originalUrl, pageCount: orig.pageCount }, checkedAt };
+    } catch {
+      cacheLife("minutes");
+      return { ok: true, documentUrl, pageCount: own.pageCount, files, original: { documentUrl: originalUrl, pageCount: null }, checkedAt };
+    }
   } catch (e) {
     cacheLife("minutes");
     return { ok: false, error: (e as Error).message || "Unknown error" };
   }
 }
 
-async function fetchAndRead(documentUrl: string): Promise<BidFiles> {
+// GeM often drops a connection and answers the next one, so a dropped one is tried again.
+// A slow answer (timeout) isn't: the page's time limit has to cover two documents.
+async function fetchFromGem(url: string): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, {
+        headers: { "user-agent": USER_AGENT, accept: "application/pdf" },
+        signal: AbortSignal.timeout(20_000),
+        redirect: "manual",
+      });
+    } catch (e) {
+      if ((e as Error).name === "TimeoutError") throw new Error("GeM took too long to answer.");
+      if (attempt >= 3) throw new Error("GeM dropped the connection. Try again in a minute.");
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
+}
+
+async function fetchAndRead(documentUrl: string): Promise<{ pageCount: number; links: { url: string; page: number }[] }> {
   if (!isReadableBidDocument(documentUrl)) throw new Error("Not a GeM bid document link.");
 
-  const res = await fetch(documentUrl, {
-    headers: { "user-agent": USER_AGENT, accept: "application/pdf" },
-    signal: AbortSignal.timeout(25_000),
-    redirect: "manual",
-  });
+  const res = await fetchFromGem(documentUrl);
   if (!res.ok) throw new Error(`GeM answered ${res.status} for the bid document.`);
   if (!/pdf/i.test(res.headers.get("content-type") ?? "")) throw new Error("GeM didn't send a PDF for this bid.");
   const size = Number(res.headers.get("content-length") ?? 0);
@@ -56,7 +85,7 @@ async function fetchAndRead(documentUrl: string): Promise<BidFiles> {
         if (a.subtype === "Link" && typeof a.url === "string") links.push({ url: a.url, page: p });
       }
     }
-    return { documentUrl, pageCount: doc.numPages, files: gemFilesFrom(links), checkedAt: new Date().toISOString() };
+    return { pageCount: doc.numPages, links };
   } finally {
     await task.destroy();
   }

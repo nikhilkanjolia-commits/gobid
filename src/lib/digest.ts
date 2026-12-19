@@ -1,5 +1,7 @@
 // Builds one user's daily GoBid email from their digest rows. Pure function: no sending.
 
+import { gemPageUrl } from "./gemFiles";
+
 export type DigestBid = {
   section: "new" | "closing_soon";
   bid_number: string;
@@ -55,7 +57,7 @@ export function buildDigestEmail(opts: {
 
   const row = (b: DigestBid) => {
     const where = [b.ministry, b.department && b.department !== "NA" ? b.department : null].filter(Boolean).join(" › ");
-    const link = b.document_url ? `<a href="${esc(b.document_url)}" style="color:#1d4ed8">View on GeM</a> · ` : "";
+    const link = b.document_url ? `<a href="${esc(gemPageUrl(b.document_url)!)}" style="color:#1d4ed8">View on GeM</a> · ` : "";
     const analyze = `${opts.siteUrl}/analyze?${new URLSearchParams({ bid: b.bid_number, ...(b.document_url ? { doc: b.document_url } : {}) })}`;
     return `<tr><td style="padding:12px 0;border-bottom:1px solid #e5e7eb">
 <div style="font:600 15px Arial,sans-serif;color:#111827">${esc(trim(b.items || "Items not listed", 140))}</div>
@@ -78,7 +80,7 @@ ${section("Closing within 3 days", closing)}
 </div></body></html>`;
 
   const textRow = (b: DigestBid) =>
-    `- ${trim(b.items || "Items not listed", 120)}\n  ${b.bid_number} · ends ${ist(b.ends_at)} (${closesIn(b.ends_at, now)})${b.document_url ? `\n  ${b.document_url}` : ""}`;
+    `- ${trim(b.items || "Items not listed", 120)}\n  ${b.bid_number} · ends ${ist(b.ends_at)} (${closesIn(b.ends_at, now)})${b.document_url ? `\n  ${gemPageUrl(b.document_url)}` : ""}`;
   const text = [
     `GoBid: your daily GeM update for ${topics}.`,
     fresh.length ? `\nNEW TENDERS (${fresh.length})\n${fresh.map(textRow).join("\n")}` : "",

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { gemPageUrl } from "@/lib/gemFiles";
 import type { Tender } from "@/lib/tenderQuery";
 
 // Dates are shown in India time, whatever the viewer's clock says.
@@ -78,7 +79,7 @@ export function TenderCard({ t }: { t: Tender }) {
             Bid documents
           </Link>
           {t.document_url && (
-            <a href={t.document_url} target="_blank" rel="noopener" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
+            <a href={gemPageUrl(t.document_url)!} target="_blank" rel="noopener" className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
               Open on GeM ↗
             </a>
           )}

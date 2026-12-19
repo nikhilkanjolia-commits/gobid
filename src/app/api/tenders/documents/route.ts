@@ -4,7 +4,8 @@ import { callSupabaseFunction } from "@/lib/supabase";
 import { toSearchArgs, TenderQuery, type Tender } from "@/lib/tenderQuery";
 
 // GET /api/tenders/documents?bid=GEM/2026/B/1234567
-// The files linked from that bid's GeM document (specification, BOQ, ATC, terms). The bid must
+// The files linked from that bid's GeM document (specification, BOQ, ATC, terms); for a reverse
+// auction, the original bid's files too. The bid must
 // be one the collector saved; its document link comes from the database, never the request.
 export const maxDuration = 60;
 
@@ -24,11 +25,11 @@ export async function GET(req: Request) {
 
   if (!isReadableBidDocument(tender.document_url)) {
     // Some reverse auctions only have a schedule page on GeM, not a PDF.
-    return Response.json({ bid, documentUrl: tender.document_url, pageCount: null, files: [], note: "GeM has no bid PDF for this one; open it on GeM." });
+    return Response.json({ bid, documentUrl: tender.document_url, pageCount: null, files: [], original: null, note: "GeM has no bid PDF for this one; open it on GeM." });
   }
   const result = await readBidFiles(tender.document_url!);
   if (!result.ok) {
     return Response.json({ error: `Couldn't read the bid document from GeM: ${result.error}`, documentUrl: tender.document_url }, { status: 502 });
   }
-  return Response.json({ bid, documentUrl: result.documentUrl, pageCount: result.pageCount, files: result.files, checkedAt: result.checkedAt });
+  return Response.json({ bid, documentUrl: result.documentUrl, pageCount: result.pageCount, files: result.files, original: result.original, checkedAt: result.checkedAt });
 }

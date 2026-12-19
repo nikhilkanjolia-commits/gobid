@@ -51,7 +51,7 @@ PAGES
 - Tenders (/tenders): new electrical and solar bids collected from GeM every hour. Filters: tabs,
   category (Switchgear, Cables & Wires, Lighting, Solar & Power, Electrical General), keyword, ministry, sort. Click a tender's title or
   "Bid documents" to open its details page.
-- Tender details page: "Open on GeM" (the bid document on GeM), "Find on GeM portal" (copies the bid
+- Tender details page: "Open on GeM" (the tender's own page on the official GeM site), "Find on GeM portal" (copies the bid
   number so it can be pasted into GeM search), "Analyse" (opens it in the analyser), and a list of the bid
   document's files: specification, BOQ, ATC (additional terms and conditions), terms. "Download all"
   opens every file. If the browser blocks pop-ups, allow them for the site.

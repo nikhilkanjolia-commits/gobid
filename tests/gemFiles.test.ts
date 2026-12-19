@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BID_NUMBER, gemFilesFrom, isReadableBidDocument } from "../src/lib/gemFiles";
+import { BID_NUMBER, gemFilesFrom, gemPageUrl, isReadableBidDocument, originalBidDocument, withOriginalFiles } from "../src/lib/gemFiles";
 
 // Links exactly as found in real GeM bid documents (October 2026).
 const SPEC = "https://mkp.gem.gov.in/uploaded_documents/51/16/877/OrderItem/BoqDocument/2026/10/22/spec-2602001924___drawing_2026-10-22-15-53-55_5895d63ea2556f021b22b7a310af0a4a.pdf";
@@ -40,6 +40,39 @@ describe("gemFilesFrom", () => {
       { url: "https://gem.gov.in/", page: 1 },
     ]);
     expect(files).toEqual([]);
+  });
+});
+
+describe("reverse auctions", () => {
+  const RA = "https://bidplus.gem.gov.in/showradocumentPdf/10327776";
+  const ORIGINAL = "https://bidplus.gem.gov.in/showbidDocument/10181303";
+
+  it("finds the original bid from the auction's own PDF links", () => {
+    expect(originalBidDocument(RA, [{ url: GTC }, { url: ORIGINAL }])).toBe(ORIGINAL);
+    expect(originalBidDocument(RA, [{ url: "https://evil.example/showbidDocument/1" }])).toBe(null);
+    expect(originalBidDocument(ORIGINAL, [{ url: ORIGINAL }])).toBe(null);
+  });
+
+  it("adds the original bid's specification, BOQ and ATC, keeping one copy of the general terms", () => {
+    const own = gemFilesFrom([{ url: GTC, page: 2 }]);
+    const original = gemFilesFrom([SPEC, BOQ, ATC, GTC.replace("20261023", "20260901")].map((url, i) => ({ url, page: i + 1 })));
+    const all = withOriginalFiles(own, original);
+    expect(all.map((f) => f.kind)).toEqual(["spec", "boq_items", "atc", "gtc"]);
+    expect(all.map((f) => !!f.fromOriginal)).toEqual([true, true, true, false]);
+    expect(all[3].url).toBe(GTC);
+  });
+
+  it("lists a service bid's SLA", () => {
+    expect(gemFilesFrom([{ url: "https://bidplus.gem.gov.in/bidding/bid/bidsla/106287481014724", page: 3 }])[0].kind).toBe("sla");
+  });
+});
+
+describe("gemPageUrl", () => {
+  it("turns a document link into the tender's own page on GeM", () => {
+    expect(gemPageUrl("https://bidplus.gem.gov.in/showbidDocument/10327930")).toBe("https://bidplus.gem.gov.in/bidding/bid/getSinglePacketResultView/10327930");
+    expect(gemPageUrl("https://bidplus.gem.gov.in/showradocumentPdf/10327776")).toBe("https://bidplus.gem.gov.in/bidding/bid/getSinglePacketResultView/10327776");
+    expect(gemPageUrl("https://bidplus.gem.gov.in/list-ra-schedules/123")).toBe("https://bidplus.gem.gov.in/list-ra-schedules/123");
+    expect(gemPageUrl(null)).toBe(null);
   });
 });
 
