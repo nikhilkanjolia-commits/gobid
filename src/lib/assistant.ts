@@ -32,8 +32,9 @@ PAGES
 - Home (/): overview. "View Sample Report" opens a full report made from GoBid's demo tender.
 - Analyse (/analyze): upload a tender and get a report.
   1. Tender document: a PDF with selectable text. Scanned (image-only) PDFs can't be read yet.
-  2. Supplier price lists: 1 or 2 CSV files with columns sku, description, brand, unit, list_price,
-     discount_pct. Sample price lists are loaded by default and can be downloaded from the page.
+  2. Supplier price lists: 1 or 2 files, PDF or CSV. A PDF needs selectable text and at most 40 pages;
+     GoBid shows every product it read so the user can check it, and asks for their discount when the PDF
+     prints none. A CSV needs the columns sku, description, brand, unit, list_price, discount_pct. Sample price lists are loaded by default and can be downloaded from the page.
   3. Supporting documents (optional): MAF (manufacturer authorization) letters, certificates, purchase
      orders, CA certificate. PDF, up to 8 files. Without them, required documents show as Missing or
      Needs review.

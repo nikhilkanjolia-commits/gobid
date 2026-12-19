@@ -26,7 +26,34 @@ export function checkPages(pages: PageText[]): PdfResult {
   return { ok: true, pages };
 }
 
-export async function extractPdfText(file: File): Promise<PdfResult> {
+type TextPiece = { str: string; x: number; y: number; width: number; height: number };
+
+// Rebuilds a table page: pieces at the same height are one line, left to right, and a wide gap
+// becomes " | ". Without this, a price can end up far from its product in the text.
+export function layoutText(pieces: TextPiece[]): string {
+  const lines: TextPiece[][] = [];
+  for (const p of pieces.filter((x) => x.str.trim()).sort((a, b) => b.y - a.y || a.x - b.x)) {
+    const line = lines[lines.length - 1];
+    if (line && Math.abs(line[0].y - p.y) <= Math.max(2, Math.min(line[0].height, p.height) * 0.4)) line.push(p);
+    else lines.push([p]);
+  }
+  return lines
+    .map((line) => {
+      let out = "";
+      let end: number | null = null;
+      for (const p of line.sort((a, b) => a.x - b.x)) {
+        const gap = end == null ? 0 : p.x - end;
+        out += (end == null ? "" : gap > p.height * 0.9 ? " | " : gap > p.height * 0.12 ? " " : "") + p.str.trim();
+        end = p.x + p.width;
+      }
+      return out;
+    })
+    .join("\n");
+}
+
+// layout: keep table rows together (supplier price lists). Such a PDF may have picture pages, so
+// it is only refused when no page has text; picture pages come back empty.
+export async function extractPdfText(file: File, opts: { layout?: boolean } = {}): Promise<PdfResult> {
   if (file.size === 0) return { ok: false, error: "The PDF file is empty." };
   const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
   if (String.fromCharCode(...head) !== "%PDF-") {
@@ -52,6 +79,11 @@ export async function extractPdfText(file: File): Promise<PdfResult> {
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const content = await page.getTextContent();
+    if (opts.layout) {
+      const pieces = content.items.flatMap((i) => ("str" in i ? [{ str: i.str, x: i.transform[4], y: i.transform[5], width: i.width, height: i.height || 8 }] : []));
+      pages.push({ page: n, text: layoutText(pieces) });
+      continue;
+    }
     let text = "";
     for (const item of content.items) {
       if ("str" in item) text += item.str + (item.hasEOL ? "\n" : " ");
@@ -59,5 +91,6 @@ export async function extractPdfText(file: File): Promise<PdfResult> {
     pages.push({ page: n, text: text.replace(/[ \t]+/g, " ").trim() });
   }
   await task.destroy();
+  if (opts.layout && checkPages(pages).ok === false && pages.some((p) => checkPages([p]).ok)) return { ok: true, pages };
   return checkPages(pages);
 }

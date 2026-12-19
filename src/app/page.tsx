@@ -85,7 +85,7 @@ const VALUE: { icon: IconName; title: string; text: string }[] = [
 ];
 
 const STEPS = [
-  ["Upload the tender", "Add the tender PDF and your supplier price lists (CSV). Optionally add your MAF letters and certificates."],
+  ["Upload the tender", "Add the tender PDF and your supplier price lists (PDF or CSV). Optionally add your MAF letters and certificates."],
   ["Review eligibility", "See pass, fail or unknown for EMD, turnover, experience, OEM authorization and certificates, each with its source page."],
   ["Match and price the BOQ", "Check matched products, technical mismatches and flagged lines, then the totals and estimated margin."],
   ["Decide and export", "Read the Go / No-Go and action list, download the priced BOQ to Excel, and make the final call yourself."],

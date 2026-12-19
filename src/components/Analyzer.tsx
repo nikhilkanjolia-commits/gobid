@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BidReadiness } from "@/components/BidReadiness";
+import { PdfPriceCheck } from "@/components/PdfPriceCheck";
 import { BoqTable, ClauseTable, ReportSummary } from "@/components/Results";
 import { Icon, Term, btn, card, type IconName } from "@/components/ui";
 import { downloadBoqXlsx } from "@/lib/exportXlsx";
 import { extractPdfText, type PdfResult } from "@/lib/pdfText";
-import { mergePriceLists, parsePriceList, type PriceListResult } from "@/lib/priceList";
+import { combinePriceFiles, isPdf, readPriceFile, type PriceFile } from "@/lib/priceFiles";
+import { MAX_PRICE_PAGES } from "@/lib/pricePdf";
+import { parsePriceList, type PriceListResult } from "@/lib/priceList";
 import type { AnalyzeResult } from "@/lib/schema";
 
 const SAMPLE_LISTS = ["switchgear-supplier.csv", "cables-supplier.csv"];
@@ -15,14 +18,11 @@ const MAX_SUPPORT = 8;
 type SupportingDoc = { name: string; pages: { page: number; text: string }[]; unreadable: boolean; error: string | null };
 
 type PriceLists = { names: string[]; merged: PriceListResult; isSample: boolean };
+type PriceUpload = { files: PriceFile[]; isSample: boolean };
 
-async function readLists(files: { name: string; text: string }[], isSample: boolean): Promise<PriceLists> {
-  return { names: files.map((f) => f.name), merged: mergePriceLists(files.map((f) => parsePriceList(f.name, f.text))), isSample };
-}
-
-async function loadSampleLists() {
-  const files = await Promise.all(SAMPLE_LISTS.map(async (name) => ({ name, text: await (await fetch(`/samples/${name}`)).text() })));
-  return readLists(files, true);
+async function loadSampleLists(): Promise<PriceUpload> {
+  const files = await Promise.all(SAMPLE_LISTS.map(async (name) => ({ name, csv: parsePriceList(name, await (await fetch(`/samples/${name}`)).text()) })));
+  return { files, isSample: true };
 }
 
 // What the server does during an analysis. Shown as a list, not as live progress: the server
@@ -138,7 +138,10 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
   const [pdfName, setPdfName] = useState<string | null>(null);
   const [pdf, setPdf] = useState<PdfResult | null>(null);
   const [readingPdf, setReadingPdf] = useState(false);
-  const [lists, setLists] = useState<PriceLists | null>(null);
+  const [upload, setUpload] = useState<PriceUpload | null>(null);
+  const [readingList, setReadingList] = useState<string | null>(null);
+  const [discount, setDiscount] = useState("0"); // used where a PDF price list prints none
+  const listRun = useRef(0); // only the latest chosen price lists count
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +154,7 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
 
   // Start with the sample price lists until the user picks their own.
   useEffect(() => {
-    loadSampleLists().then(setLists);
+    loadSampleLists().then((s) => setUpload((u) => u ?? s));
   }, []);
 
   useEffect(() => {
@@ -177,14 +180,33 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
     setReadingPdf(false);
   }
 
-  async function onCsvs(files: File[]) {
+  // CSV price lists are read here; PDF ones also use the AI, a few pages at a time.
+  async function onPriceLists(files: File[]) {
     setResult(null);
     if (files.length === 0) return;
+    const run = ++listRun.current;
     if (files.length > 2) {
-      setLists({ names: [], merged: { rows: [], errors: ["Choose at most 2 price lists."], warnings: [] }, isSample: false });
+      setReadingList(null);
+      setUpload({ files: [{ name: "Price lists", csv: { rows: [], errors: ["Choose at most 2 price lists."], warnings: [] } }], isSample: false });
       return;
     }
-    setLists(await readLists(await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))), false));
+    if (files.some(isPdf)) setDiscount("0");
+    const read: PriceFile[] = [];
+    for (const f of files) {
+      setReadingList(`${f.name}: opening…`);
+      read.push(await readPriceFile(f, (t) => run === listRun.current && setReadingList(t)));
+      if (run !== listRun.current) return;
+    }
+    setUpload({ files: read, isSample: false });
+    setReadingList(null);
+  }
+
+  async function backToSampleLists() {
+    const run = ++listRun.current;
+    setReadingList(null);
+    setResult(null);
+    const sample = await loadSampleLists();
+    if (run === listRun.current) setUpload(sample);
   }
 
   // Supporting documents (MAF, certificates, POs): PDFs only, read to text here. A scanned or
@@ -240,11 +262,19 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
     }
   }, [demo]);
 
+  const discountPct = Number(discount);
+  const discountOk = discount.trim() !== "" && discountPct >= 0 && discountPct <= 99;
+  const lists = useMemo<PriceLists | null>(
+    () => upload && { names: upload.files.map((f) => f.name), merged: combinePriceFiles(upload.files, discountOk ? discountPct : 0), isSample: upload.isSample },
+    [upload, discountOk, discountPct],
+  );
   const listErrors = lists?.merged.errors ?? [];
-  const ready = pdf?.ok && lists && listErrors.length === 0 && lists.merged.rows.length > 0 && !running && !readingSupport;
+  const needsDiscount = upload?.files.some((f) => "items" in f && f.items.some((x) => x.discountPct == null));
+  const badDiscount = needsDiscount && !discountOk;
+  const ready = pdf?.ok && lists && !readingList && !badDiscount && listErrors.length === 0 && lists.merged.rows.length > 0 && !running && !readingSupport;
   const isDemo = result?.meta.mode === "demo";
   const reportTitle = result ? (result.readiness.tenderReference ?? bid ?? (isDemo ? "Sample tender (demo)" : pdfName) ?? "Tender") : "";
-  const missing = !pdf?.ok ? "Add a tender PDF to continue." : listErrors.length ? "Fix the price list errors to continue." : null;
+  const missing = !pdf?.ok ? "Add a tender PDF to continue." : readingList ? "Wait for the price list to be read." : listErrors.length ? "Fix the price list errors to continue." : badDiscount ? "Enter your discount as a number from 0 to 99." : null;
 
   return (
     <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
@@ -291,31 +321,33 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
             label="2. Supplier price lists"
             hint={
               <>
-                1–2 CSV files with columns sku, description, brand, unit, list_price, discount_pct ·{" "}
+                1–2 files, PDF or CSV. PDF: selectable text, up to {MAX_PRICE_PAGES} pages. CSV: columns sku, description, brand, unit, list_price, discount_pct ·{" "}
                 <a href="/samples/switchgear-supplier.csv" download className="text-blue-700 underline-offset-2 hover:underline">
-                  sample
+                  sample CSV
                 </a>
               </>
             }
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.pdf,application/pdf"
             multiple
             icon="sheet"
-            onFiles={onCsvs}
+            onFiles={onPriceLists}
           >
-            {lists && listErrors.length === 0 && (
+            {readingList && <FileLine tone="busy" name="Reading price list" detail={readingList} />}
+            {!readingList && lists && listErrors.length === 0 && (
               <FileLine
                 tone="ok"
                 name={lists.isSample ? "Sample price lists" : lists.names.join(", ")}
                 detail={`${lists.isSample ? `${lists.names.join(", ")} · ` : ""}${lists.merged.rows.length} products`}
-                onRemove={lists.isSample ? undefined : () => loadSampleLists().then(setLists)}
+                onRemove={lists.isSample ? undefined : backToSampleLists}
               />
             )}
-            {listErrors.map((e) => (
-              <FileLine key={e} tone="bad" name="Price list problem" detail={e} onRemove={() => loadSampleLists().then(setLists)} />
+            {!readingList && listErrors.map((e) => (
+              <FileLine key={e} tone="bad" name="Price list problem" detail={e} onRemove={backToSampleLists} />
             ))}
-            {lists?.merged.warnings.map((w) => (
+            {!readingList && lists?.merged.warnings.map((w) => (
               <FileLine key={w} tone="warn" name="Warning" detail={w} />
             ))}
+            {!readingList && upload && listErrors.length === 0 && <PdfPriceCheck files={upload.files} discount={discount} onDiscount={setDiscount} />}
           </DropZone>
         </div>
 
