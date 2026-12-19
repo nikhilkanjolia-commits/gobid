@@ -13,7 +13,8 @@ export type BidFilesResult = ({ ok: true } & BidFiles) | { ok: false; error: str
 // bidplus robots.txt) and lists the files it links to. For a reverse auction it also reads the
 // original bid's document, where the specification and ATC are. The attachments themselves are never
 // downloaded here: the user's browser opens them from GeM. A good answer is cached for an
-// hour per document, so repeated views don't hit GeM again; a failure only for a minute.
+// hour per document, so repeated views don't hit GeM again; a failure only for seconds, so
+// trying again really does ask GeM again.
 // Failures are returned, not thrown: a thrown error loses its message inside a cache.
 export async function readBidFiles(documentUrl: string): Promise<BidFilesResult> {
   "use cache";
@@ -30,17 +31,18 @@ export async function readBidFiles(documentUrl: string): Promise<BidFilesResult>
       const orig = await fetchAndRead(originalUrl);
       cacheLife("hours");
       return { ok: true, documentUrl, pageCount: own.pageCount, files: withOriginalFiles(files, gemFilesFrom(orig.links)), original: { documentUrl: originalUrl, pageCount: orig.pageCount }, checkedAt };
-    } catch {
-      cacheLife("minutes");
+    } catch (e) {
+      console.error("original bid not read:", originalUrl, (e as Error).message);
+      cacheLife({ stale: 0, revalidate: 1, expire: 2 });
       return { ok: true, documentUrl, pageCount: own.pageCount, files, original: { documentUrl: originalUrl, pageCount: null }, checkedAt };
     }
   } catch (e) {
-    cacheLife("minutes");
+    cacheLife({ stale: 0, revalidate: 1, expire: 2 });
     return { ok: false, error: (e as Error).message || "Unknown error" };
   }
 }
 
-// GeM often drops a connection and answers the next one, so a dropped one is tried again.
+// GeM can drop half of all connections and answer the next one, so a dropped one is tried again.
 // A slow answer (timeout) isn't: the page's time limit has to cover two documents.
 async function fetchFromGem(url: string): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
@@ -52,8 +54,8 @@ async function fetchFromGem(url: string): Promise<Response> {
       });
     } catch (e) {
       if ((e as Error).name === "TimeoutError") throw new Error("GeM took too long to answer.");
-      if (attempt >= 3) throw new Error("GeM dropped the connection. Try again in a minute.");
-      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      if (attempt >= 5) throw new Error("GeM dropped the connection. Try again in a minute.");
+      await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
     }
   }
 }

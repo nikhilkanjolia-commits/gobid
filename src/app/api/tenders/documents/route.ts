@@ -31,5 +31,9 @@ export async function GET(req: Request) {
   if (!result.ok) {
     return Response.json({ error: `Couldn't read the bid document from GeM: ${result.error}`, documentUrl: tender.document_url }, { status: 502 });
   }
-  return Response.json({ bid, documentUrl: result.documentUrl, pageCount: result.pageCount, files: result.files, original: result.original, checkedAt: result.checkedAt });
+  // Complete answers are shared by all visitors for an hour (the server's own cache doesn't
+  // outlive one instance). One missing the original bid's files is never kept.
+  const complete = result.original?.pageCount !== null;
+  const headers = { "cache-control": complete ? "public, max-age=0, s-maxage=3600" : "no-store" };
+  return Response.json({ bid, documentUrl: result.documentUrl, pageCount: result.pageCount, files: result.files, original: result.original, checkedAt: result.checkedAt }, { headers });
 }

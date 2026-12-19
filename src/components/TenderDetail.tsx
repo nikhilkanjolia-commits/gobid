@@ -32,6 +32,7 @@ export function TenderDetail() {
   const [tender, setTender] = useState<Tender | null | undefined>(undefined);
   const [files, setFiles] = useState<FilesReply | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [copied, setCopied] = useState(false);
   const [opened, setOpened] = useState<number | null>(null);
 
@@ -42,14 +43,32 @@ export function TenderDetail() {
       .then((r) => r.json())
       .then((d) => !cancelled && setTender((d.results as Tender[] | undefined)?.find((t) => t.bid_number === bid) ?? null))
       .catch(() => !cancelled && setTender(null));
-    fetch(`/api/tenders/documents?${new URLSearchParams({ bid })}`)
-      .then(async (r) => [r.ok, await r.json()] as const)
-      .then(([ok, d]) => {
+    // GeM drops many connections, so an incomplete answer is asked for again, up to twice,
+    // while whatever was found is already shown.
+    async function loadFiles() {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, 4000));
         if (cancelled) return;
-        if (ok) setFiles(d);
-        else setFilesError(d.error ?? "Couldn't list the bid's files.");
-      })
-      .catch(() => !cancelled && setFilesError("Couldn't reach the server. Try again."));
+        const last = attempt === 2;
+        try {
+          const r = await fetch(`/api/tenders/documents?${new URLSearchParams({ bid })}`);
+          const d = await r.json();
+          if (cancelled) return;
+          if (r.ok) {
+            setFiles(d);
+            setRetrying(d.original?.pageCount === null && !last);
+            if (d.original?.pageCount !== null) return;
+          } else if (last || r.status !== 502) {
+            setRetrying(false);
+            return setFilesError(d.error ?? "Couldn't list the bid's files.");
+          }
+        } catch {
+          if (last && !cancelled) setFilesError("Couldn't reach the server. Try again.");
+        }
+      }
+      if (!cancelled) setRetrying(false);
+    }
+    loadFiles();
     return () => {
       cancelled = true;
     };
@@ -184,13 +203,18 @@ export function TenderDetail() {
             <Icon name="spinner" /> Reading the bid document from GeM for its attachments…
           </p>
         )}
-        {filesError && (
+        {filesError && !files && (
           <p role="alert" className="flex items-start gap-2 px-5 py-4 text-sm text-red-800 sm:px-6">
             <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />
             {filesError} You can still open the bid document on GeM above.
           </p>
         )}
-        {files?.original?.pageCount === null && (
+        {retrying && (
+          <p className="flex items-center gap-2 px-5 py-4 text-sm text-slate-500 sm:px-6">
+            <Icon name="spinner" /> Reading the original bid from GeM for its specification and ATC…
+          </p>
+        )}
+        {files?.original?.pageCount === null && !retrying && (
           <p role="alert" className="px-5 py-4 text-sm text-amber-800 sm:px-6">
             GeM didn&apos;t let GoBid read the original bid just now, so its specification and ATC files aren&apos;t listed. Open the original bid document above (it links to them), or reload this page in a minute.
           </p>
