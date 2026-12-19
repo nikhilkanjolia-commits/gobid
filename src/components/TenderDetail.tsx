@@ -24,6 +24,8 @@ const GEM_ALL_BIDS = "https://bidplus.gem.gov.in/all-bids";
 
 // One tender: its details, the bid document and every file it links to, and buttons to open
 // it on GeM. Files open straight from GeM in the browser; GoBid doesn't store or re-host them.
+// GeM links use rel="noopener", not "noreferrer": without a referrer GeM can answer with its
+// browser check instead of the bid document.
 export function TenderDetail() {
   const bid = (useSearchParams().get("bid") ?? "").trim().toUpperCase();
   const [tender, setTender] = useState<Tender | null | undefined>(undefined);
@@ -121,7 +123,7 @@ export function TenderDetail() {
         )}
         <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-5">
           {docUrl && (
-            <a href={docUrl} target="_blank" rel="noreferrer" className={btn.primary}>
+            <a href={docUrl} target="_blank" rel="noopener" className={btn.primary}>
               <Icon name="external" /> Open on GeM
             </a>
           )}
@@ -132,6 +134,10 @@ export function TenderDetail() {
             <Icon name="bolt" /> Analyse this tender
           </Link>
         </div>
+        <p className="mt-3 text-xs text-slate-500">
+          {docUrl && <><b>Open on GeM</b> opens this tender&apos;s own bid document (PDF). </>}
+          <b>Find on GeM portal</b> copies the bid number and opens GeM&apos;s full list, where you paste it into the search box: GeM has no separate web page for each tender.
+        </p>
         {copied && (
           <p role="status" className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-2.5 text-sm text-blue-900">
             Bid number {bid} copied. Paste it into the search box on the GeM page that just opened.
@@ -204,7 +210,7 @@ function FileRow({ icon, label, name, meta, url, highlight }: { icon: IconName; 
           {meta}
         </span>
       </span>
-      <a href={url} target="_blank" rel="noreferrer" className={btn.small} aria-label={`Download ${label}`}>
+      <a href={url} target="_blank" rel="noopener" className={btn.small} aria-label={`Download ${label}`}>
         <Icon name="download" className="h-3.5 w-3.5" /> Download
       </a>
     </li>

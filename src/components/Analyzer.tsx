@@ -267,7 +267,7 @@ export default function Analyzer({ bid, doc, demo }: { bid?: string; doc?: strin
           <span>
             Bid <span className="font-semibold">{bid}</span>:{" "}
             {doc ? (
-              <a href={doc} target="_blank" rel="noreferrer" className="font-semibold underline">
+              <a href={doc} target="_blank" rel="noopener" className="font-semibold underline">
                 open its bid document on GeM
               </a>
             ) : (
